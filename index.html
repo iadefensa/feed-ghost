@@ -100,7 +100,10 @@
 					name: 'AllOrigins',
 					url: url => 'https://api.allorigins.win/get?url=' + encodeURIComponent(url),
 					async read(resp) {
-						const { contents } = await resp.json();
+						const { contents, status } = await resp.json();
+						// Upstream errors come wrapped in a successful response
+						const code = status?.http_code;
+						if (typeof code === 'number' && (code < 200 || code > 299)) throw new Error(`HTTP ${code} from feed server`);
 						if (!contents) throw new Error('Empty response');
 						const xml = contents.startsWith('data:') ? await (await fetch(contents)).text() : contents;
 						return parseFeed(xml);

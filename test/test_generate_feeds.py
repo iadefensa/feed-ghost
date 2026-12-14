@@ -180,8 +180,10 @@ class TestFetch(QuietTestCase):
                 self.assertEqual(self.requests[-1], 'https://web.archive.org/web/https://example.com/feed')
 
     def test_fallback_when_browser_user_agent_fails(self):
-        self.fake_fetch_text(http_error(403), ['<rss/>'], browser=urllib.error.URLError('timed out'))
-        self.assertEqual(self.fg.fetch('https://example.com/feed'), ('<rss/>', True))
+        for browser in (urllib.error.URLError('timed out'), http_error(404), http_error(503)):
+            with self.subTest(browser=browser):
+                self.fake_fetch_text(http_error(403), ['<rss/>'], browser=browser)
+                self.assertEqual(self.fg.fetch('https://example.com/feed'), ('<rss/>', True))
 
     def test_fallback_on_network_errors(self):
         for err in (urllib.error.URLError('timed out'), TimeoutError('timed out'), ConnectionResetError()):

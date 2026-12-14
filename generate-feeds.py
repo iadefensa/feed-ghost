@@ -163,10 +163,11 @@ def fetch(url):
         try:
             return fetch_text(url, 30, user_agent), False
         except urllib.error.HTTPError as err:
-            if err.code not in (403, 429):
+            # After a 403, any failure of the browser retry still leaves the Internet Archive to try
+            if err.code not in (403, 429) and user_agent == USER_AGENT_FEED:
                 raise
             reason = f'HTTP {err.code}'
-            if err.code == 429:
+            if err.code != 403:
                 break
         except OSError as err:
             reason = getattr(err, 'reason', err)
