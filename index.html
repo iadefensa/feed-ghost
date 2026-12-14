@@ -120,8 +120,9 @@
 							entries: data.items.map(item => ({
 								title: item.title?.trim() || '(no title)',
 								url: item.link || '',
-								// Dates come as UTC in “YYYY-MM-DD HH:MM:SS” format
-								date: item.pubDate ? item.pubDate.replace(' ', 'T') + 'Z' : '',
+								// Dates come as UTC in “YYYY-MM-DD HH:MM:SS” format;
+								// any other format passes through
+								date: /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(item.pubDate) ? item.pubDate.replace(' ', 'T') + 'Z' : item.pubDate || '',
 							})),
 						};
 					},
@@ -182,6 +183,8 @@
 				if (err) throw new Error('Could not parse feed XML');
 
 				const root = doc.documentElement;
+				// Other well-formed XML, like XHTML error pages, would pass as a feed without entries
+				if (!['rss', 'feed', 'RDF'].includes(root.localName)) throw new Error('Response is not an RSS or Atom feed');
 				const isAtom = root.localName === 'feed';
 
 				let feedTitle, entries;
