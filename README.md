@@ -9,7 +9,7 @@ A dual-purpose feed neutralization tool for browsing RSS/Atom feeds and accessin
 
 Visit [Feed Ghost](https://iadefensa.github.io/feed-ghost/) and paste any RSS or Atom feed URL into the input field. The tool will:
 
-1. fetch the feed (with a CORS proxy fallback if needed),
+1. fetch the feed (falling back to CORS proxies if needed),
 2. display all entries with their titles and dates,
 3. link each entry to `https://web.archive.org/web/[original URL]`, and
 4. provide a secondary _Save to archive_ link (`https://web.archive.org/save/[original URL]`) to trigger archiving of pages not yet captured.

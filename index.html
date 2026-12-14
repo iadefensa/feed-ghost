@@ -92,7 +92,38 @@
 		<script>
 			const ARCHIVE_WEB = 'https://web.archive.org/web/';
 			const ARCHIVE_SAVE = 'https://web.archive.org/save/';
-			const CORS_PROXY = 'https://corsproxy.io/?url=';
+			const TIMEOUT = 20000;
+
+			// Tried in order after a direct fetch; rss2json returns only the latest 10 entries
+			const PROXIES = [
+				{
+					name: 'AllOrigins',
+					url: url => 'https://api.allorigins.win/get?url=' + encodeURIComponent(url),
+					async read(resp) {
+						const { contents } = await resp.json();
+						if (!contents) throw new Error('Empty response');
+						const xml = contents.startsWith('data:') ? await (await fetch(contents)).text() : contents;
+						return parseFeed(xml);
+					},
+				},
+				{
+					name: 'rss2json',
+					url: url => 'https://api.rss2json.com/v1/api.json?rss_url=' + encodeURIComponent(url),
+					async read(resp) {
+						const data = await resp.json();
+						if (data.status !== 'ok') throw new Error(data.message || 'Conversion failed');
+						return {
+							feedTitle: data.feed?.title?.trim(),
+							entries: data.items.map(item => ({
+								title: item.title?.trim() || '(no title)',
+								url: item.link || '',
+								// Dates come as UTC in “YYYY-MM-DD HH:MM:SS” format
+								date: item.pubDate ? item.pubDate.replace(' ', 'T') + 'Z' : '',
+							})),
+						};
+					},
+				},
+			];
 
 			const form = document.getElementById('feed-form');
 			const urlInput = document.getElementById('feed-url');
@@ -116,18 +147,30 @@
 			}
 
 			async function fetchFeed(url) {
+				const failures = [];
+
 				try {
-					const resp = await fetch(url);
+					const resp = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT) });
 					if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
 					const text = await resp.text();
-					if (text.trim().startsWith('<')) return text;
-					throw new Error('Response does not look like XML');
-				} catch {
-					setStatus('Retrying via CORS proxy…', 'loading');
-					const resp = await fetch(CORS_PROXY + encodeURIComponent(url));
-					if (!resp.ok) throw new Error(`Proxy request failed (HTTP ${resp.status})`);
-					return await resp.text();
+					if (!text.trim().startsWith('<')) throw new Error('Response does not look like XML');
+					return parseFeed(text);
+				} catch (err) {
+					failures.push(`direct: ${err.message}`);
 				}
+
+				for (const proxy of PROXIES) {
+					setStatus(`Retrying via ${proxy.name}…`, 'loading');
+					try {
+						const resp = await fetch(proxy.url(url), { signal: AbortSignal.timeout(TIMEOUT) });
+						if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+						return await proxy.read(resp);
+					} catch (err) {
+						failures.push(`${proxy.name}: ${err.message}`);
+					}
+				}
+
+				throw new Error(`Could not load feed (${failures.join('; ')})`);
 			}
 
 			function parseFeed(xml) {
@@ -225,8 +268,7 @@
 				setStatus('Loading feed…', 'loading');
 
 				try {
-					const xml = await fetchFeed(url);
-					const { feedTitle, entries } = parseFeed(xml);
+					const { feedTitle, entries } = await fetchFeed(url);
 					setStatus('');
 					renderResults(feedTitle, entries);
 				} catch (err) {
