@@ -9,8 +9,8 @@ A dual-purpose feed neutralization tool for browsing RSS/Atom feeds and accessin
 
 Visit [Feed Ghost](https://iadefensa.github.io/feed-ghost/) and paste any RSS or Atom feed URL into the input field. The tool will:
 
-1. fetch the feed (with a CORS proxy fallback if needed),
-2. display all entries with their titles and dates,
+1. fetch the feed (falling back to CORS proxies if needed),
+2. display the entries with their titles and dates (at most 10 when falling back to rss2json),
 3. link each entry to `https://web.archive.org/web/[original URL]`, and
 4. provide a secondary _Save to archive_ link (`https://web.archive.org/save/[original URL]`) to trigger archiving of pages not yet captured.
 
@@ -89,7 +89,7 @@ The feed files are valid RSS/Atom XML with item links rewritten to `https://web.
 
 * **Feed format support:** RSS 2.0 and Atom are supported. Older RSS 0.9x variants may work, but other formats (RSS 1.0, JSON Feed) do not.
 * **Archive availability:** Not all URLs may have an archived copy on `web.archive.org`. The _Save to archive_ link and prefixed links will open whatever the Internet Archive has—or its “Save Page Now” interface if nothing is captured yet.
-* **CORS:** Most feed servers do not send CORS headers, so the viewer automatically retries via [corsproxy.io](https://corsproxy.io/) when a direct fetch fails. When the proxy is used, your request—including your IP address and browser metadata—is sent to corsproxy.io along with the feed URL.
+* **CORS:** Most feed servers do not send CORS headers, so when a direct fetch fails, the viewer automatically retries via [AllOrigins](https://allorigins.win/), then, if that fails too, via [rss2json](https://rss2json.com/). Each proxy used receives the feed URL along with your request’s metadata, including your IP address and browser details.
 * **Private feeds:** Feeds behind authentication are not supported.
 
 ## Working on Feed Ghost
@@ -102,4 +102,4 @@ Note: This section assumes working with dependencies installed (`pip install -r 
 python3 -m unittest discover -s test
 ```
 
-Runs test/test_generate_feeds.py, which covers generate-feeds.py without network access: feed processing and link rewriting, fetching with the Internet Archive fallback (retries, backoff, request spacing), and full runs of the script from a temporary copy (output files, log, cached and stale feeds).
+Runs test/test_generate_feeds.py, which covers generate-feeds.py without network access: feed processing and link rewriting, fetching with the browser user-agent retry and the Internet Archive fallback (retries, backoff, request spacing), and full runs of the script from a temporary copy (output files, log, cached and stale feeds).

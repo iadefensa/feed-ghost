@@ -30,7 +30,10 @@ ARCHIVE_ATTEMPTS = 3
 ARCHIVE_BACKOFF = 30
 ARCHIVE_BACKOFF_MAX = 120
 
-USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36'
+# Bot protection like Cloudflare’s may block a browser user agent that the TLS fingerprint
+# gives away, so feeds get fetched as a feed reader first
+USER_AGENT_FEED = 'Mozilla/5.0 (compatible; FeedGhost/1.0; +https://github.com/iadefensa/feed-ghost)'
+USER_AGENT_BROWSER = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36'
 
 NS_ATOM = 'http://www.w3.org/2005/Atom'
 NS_CONTENT = 'http://purl.org/rss/1.0/modules/content/'
@@ -88,7 +91,7 @@ def archive_wait():
 def trigger_save(url):
     """Request a new Internet Archive snapshot of url (fire-and-forget)."""
     archive_wait()
-    req = urllib.request.Request(f'{ARCHIVE_SAVE}{url}', headers={'User-Agent': USER_AGENT})
+    req = urllib.request.Request(f'{ARCHIVE_SAVE}{url}', headers={'User-Agent': USER_AGENT_BROWSER})
     try:
         with urllib.request.urlopen(req, timeout=15):
             pass
@@ -97,11 +100,11 @@ def trigger_save(url):
         print(f'Could not trigger Internet Archive save for {url}: {save_err}')
 
 
-def fetch_text(url, timeout):
+def fetch_text(url, timeout, user_agent):
     req = urllib.request.Request(
         url,
         headers={
-            'User-Agent': USER_AGENT,
+            'User-Agent': user_agent,
             'Accept': 'application/rss+xml, application/atom+xml, application/xml, text/xml, */*',
         },
     )
@@ -133,7 +136,7 @@ def fetch_archive(url):
     for attempt in range(1, ARCHIVE_ATTEMPTS + 1):
         archive_wait()
         try:
-            return fetch_text(ARCHIVE_WEB + url, ARCHIVE_TIMEOUT)
+            return fetch_text(ARCHIVE_WEB + url, ARCHIVE_TIMEOUT, USER_AGENT_BROWSER)
         except urllib.error.HTTPError as err:
             if (err.code != 429 and err.code < 500) or attempt == ARCHIVE_ATTEMPTS:
                 raise
@@ -155,15 +158,20 @@ def fetch_archive(url):
 
 
 def fetch(url):
-    """Fetch url, falling back to the Internet Archive; returns (text, via_archive)"""
-    try:
-        return fetch_text(url, 30), False
-    except urllib.error.HTTPError as err:
-        if err.code not in (403, 429):
-            raise
-        reason = f'HTTP {err.code}'
-    except OSError as err:
-        reason = getattr(err, 'reason', err)
+    """Fetch url, retrying with a browser user agent and then falling back to the Internet Archive; returns (text, via_archive)"""
+    for user_agent in (USER_AGENT_FEED, USER_AGENT_BROWSER):
+        try:
+            return fetch_text(url, 30, user_agent), False
+        except urllib.error.HTTPError as err:
+            # After a 403, any failure of the browser retry still leaves the Internet Archive to try
+            if err.code not in (403, 429) and user_agent == USER_AGENT_FEED:
+                raise
+            reason = f'HTTP {err.code}'
+            if err.code != 403:
+                break
+        except OSError as err:
+            reason = getattr(err, 'reason', err)
+            break
     print(f'  Direct fetch failed ({reason}); trying Internet Archive fallback…')
     try:
         return fetch_archive(url), True
