@@ -130,7 +130,7 @@ class TestFetchText(unittest.TestCase):
         resp.__enter__.return_value.read.return_value = raw
         opener = mock.Mock(open=mock.Mock(return_value=resp))
         with mock.patch.object(self.fg.urllib.request, 'build_opener', return_value=opener):
-            return self.fg.fetch_text('https://example.com/', 30)
+            return self.fg.fetch_text('https://example.com/', 30, self.fg.USER_AGENT_FEED)
 
     def test_utf8(self):
         self.assertEqual(self.fetch_bytes('Café'.encode('utf-8')), 'Café')
@@ -140,14 +140,20 @@ class TestFetchText(unittest.TestCase):
 
 
 class TestFetch(QuietTestCase):
-    def fake_fetch_text(self, direct, archive=()):
-        """Mock fetch_text: direct raises or returns once, archive results are consumed per attempt"""
+    def fake_fetch_text(self, direct, archive=(), browser=None):
+        """Mock fetch_text: direct (or browser, for the browser user agent) raises or returns, archive results are consumed per attempt"""
         self.requests = []
+        self.user_agents = []
         archive = list(archive)
+        browser = direct if browser is None else browser
 
-        def fetch_text(url, timeout):
+        def fetch_text(url, timeout, user_agent):
             self.requests.append(url)
-            result = archive.pop(0) if url.startswith(self.fg.ARCHIVE_WEB) else direct
+            self.user_agents.append(user_agent)
+            if url.startswith(self.fg.ARCHIVE_WEB):
+                result = archive.pop(0)
+            else:
+                result = browser if user_agent == self.fg.USER_AGENT_BROWSER else direct
             if isinstance(result, BaseException):
                 raise result
             return result
@@ -158,13 +164,24 @@ class TestFetch(QuietTestCase):
         self.fake_fetch_text('<rss/>')
         self.assertEqual(self.fg.fetch('https://example.com/feed'), ('<rss/>', False))
         self.assertEqual(self.requests, ['https://example.com/feed'])
+        self.assertEqual(self.user_agents, [self.fg.USER_AGENT_FEED])
+
+    def test_browser_user_agent_when_forbidden(self):
+        self.fake_fetch_text(http_error(403), browser='<rss/>')
+        self.assertEqual(self.fg.fetch('https://example.com/feed'), ('<rss/>', False))
+        self.assertEqual(self.user_agents, [self.fg.USER_AGENT_FEED, self.fg.USER_AGENT_BROWSER])
 
     def test_fallback_when_blocked(self):
-        for code in (403, 429):
+        for code, direct_requests in ((403, 2), (429, 1)):
             with self.subTest(code=code):
                 self.fake_fetch_text(http_error(code), ['<rss/>'])
                 self.assertEqual(self.fg.fetch('https://example.com/feed'), ('<rss/>', True))
+                self.assertEqual(self.requests[:-1], ['https://example.com/feed'] * direct_requests)
                 self.assertEqual(self.requests[-1], 'https://web.archive.org/web/https://example.com/feed')
+
+    def test_fallback_when_browser_user_agent_fails(self):
+        self.fake_fetch_text(http_error(403), ['<rss/>'], browser=urllib.error.URLError('timed out'))
+        self.assertEqual(self.fg.fetch('https://example.com/feed'), ('<rss/>', True))
 
     def test_fallback_on_network_errors(self):
         for err in (urllib.error.URLError('timed out'), TimeoutError('timed out'), ConnectionResetError()):
@@ -181,7 +198,7 @@ class TestFetch(QuietTestCase):
     def test_archive_retries_with_backoff(self):
         self.fake_fetch_text(http_error(403), [http_error(429), urllib.error.URLError('timed out'), '<rss/>'])
         self.assertEqual(self.fg.fetch('https://example.com/feed'), ('<rss/>', True))
-        self.assertEqual(len(self.requests), 4)
+        self.assertEqual(len(self.requests), 5)
         backoffs = [delay for delay in self.sleeps if delay >= self.fg.ARCHIVE_BACKOFF]
         self.assertEqual(backoffs, [self.fg.ARCHIVE_BACKOFF, self.fg.ARCHIVE_BACKOFF * 2])
 
@@ -202,20 +219,20 @@ class TestFetch(QuietTestCase):
                 self.fake_fetch_text(http_error(403), [http_error(429, {'Retry-After': retry_after})])
                 with self.assertRaisesRegex(RuntimeError, 'HTTP Error 429'):
                     self.fg.fetch('https://example.com/feed')
-                self.assertEqual(len(self.requests), 2)
+                self.assertEqual(len(self.requests), 3)
 
     def test_archive_no_retry_when_missing(self):
         self.fake_fetch_text(http_error(403), [http_error(404)])
         with self.assertRaisesRegex(RuntimeError, r'Direct fetch failed \(HTTP 403\), and so did the Internet Archive fallback \(HTTP Error 404'):
             self.fg.fetch('https://example.com/feed')
-        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(len(self.requests), 3)
 
     def test_archive_gives_up(self):
         failures = [http_error(503)] * self.fg.ARCHIVE_ATTEMPTS
         self.fake_fetch_text(http_error(403), failures)
         with self.assertRaisesRegex(RuntimeError, 'Internet Archive fallback'):
             self.fg.fetch('https://example.com/feed')
-        self.assertEqual(len(self.requests), 1 + self.fg.ARCHIVE_ATTEMPTS)
+        self.assertEqual(len(self.requests), 2 + self.fg.ARCHIVE_ATTEMPTS)
 
     def test_archive_requests_are_spaced(self):
         clock = iter(range(100, 200))
